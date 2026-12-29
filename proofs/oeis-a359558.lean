@@ -1,164 +1,170 @@
 import OMAStatements.S_oeis_a359558
-import Mathlib.Data.List.Basic
-import Mathlib.Data.Fintype.Prod
-import Mathlib.Algebra.BigOperators.Group.List.Defs
-open OMA.S_oeis_a359558 Finset
+import Mathlib.Data.Nat.Fib.Zeckendorf
+import Mathlib.Data.Nat.Choose.Basic
+import Mathlib.Algebra.Order.BigOperators.Group.List
 
-def V (l : List ℕ) := (l.map weight).sum
-abbrev Desc (l : List ℕ) := l.Pairwise (· > ·)
-lemma sumCons (x l) : V (x::l) = weight x + V l := by simp [V]
-lemma pos (i) : 1 ≤ weight i := Nat.fib_pos.2 (by omega)
-lemma mono : StrictMono weight := Nat.fib_add_two_strictMono
-lemma fib (n) : weight (n+2) = weight n + weight (n+1) := Nat.fib_add_two (n:=n+2)
-lemma pair {i j : ℕ} (h : j < i) : weight i + weight j ≤ weight (i+1) := by
-  cases i with
-  | zero => omega
-  | succ i =>
-    change weight (i+1) + weight j ≤ weight (i+2)
-    rw [fib,add_comm]
-    exact Nat.add_le_add_right (mono.monotone (by omega)) _
+-- Source: Robert Israel, OEIS A359558, https://oeis.org/A359558 (CC BY-SA 4.0).
+/-!
+The bound below is sharp for every pair 1 ≤ k ≤ m (informal construction,
+using m for the number of summands and k for the Zeckendorf length).
+Take k Fibonacci terms with indices 2m, 4m, ..., 2km, using F₂ = 1.
+This is already a Zeckendorf expansion. For each composition of m into
+k positive lengths, expand each of these k terms to the designated length
+by repeatedly splitting its smallest descendant F_j into F_(j-1)+F_(j-2).
+Within a block all terms are distinct, and the smallest possible final
+index from F_j is j-2(m-1). The blocks therefore lie in disjoint fixed
+index intervals with all indices at least 2. Their sizes recover the
+composition, giving binom(m-1,k-1) different representations.
+In particular k = 3 and m = 5 attain six, the maximum in the question.
+-/
 
--- The top index is either the greedy choice or one below it.
-def bit : List ℕ → Bool
-  | [] => false
-  | a::l => decide (weight (a+1) ≤ V (a::l))
-lemma cap (a l) (p : Desc (a::l)) : V (a::l) < weight (a+2) := by
+open OMA.S_oeis_a359558 Finset Nat
+
+/- For m+1 distinct summands and a Zeckendorf expansion of length k+1,
+the number of representations is at most m.choose k. We also allow a
+prescribed first target weight j that might be smaller than the greedy
+choice. Taking that weight finishes a block. Taking the next smaller
+weight continues it, giving precisely the two branches of Pascal's rule. -/
+namespace FibBlocks
+
+private def total (l : List ℕ) := (l.map weight).sum
+
+private lemma total_cons (a l) : total (a :: l) = weight a + total l := by
+  simp [total]
+
+private lemma cap {a : ℕ} {l : List ℕ} (p : (a :: l).Pairwise (· > ·)) :
+    total (a :: l) < weight (a + 2) := by
   induction l generalizing a with
-  | nil => rw [sumCons,fib]; have := pos (a+1); change weight a + 0 < _; omega
+  | nil =>
+    simp [total]
+    exact fib_add_two_strictMono (by omega)
   | cons b l ih =>
-    obtain ⟨q,h⟩ := List.pairwise_cons.mp p
-    have z := ih b h
-    have := mono.monotone (show b+2 ≤ a+1 by have := q b (by simp); omega)
-    rw [sumCons,fib]; omega
+    obtain ⟨h, q⟩ := List.pairwise_cons.mp p
+    have hb : b < a := h b (by simp)
+    have hle : weight (b + 2) ≤ weight (a + 1) :=
+      fib_add_two_strictMono.monotone (by omega)
+    have e : weight (a + 2) = weight a + weight (a + 1) := fib_add_two (n := a+2)
+    rw [total_cons, e]
+    exact Nat.add_lt_add_left ((ih q).trans_le hle) _
 
-lemma cross {a i l r} (p : Desc (a::l)) (e : V (a::l)=V (i::r)) (t : a<i) :
-    i=a+1 ∧ bit (a::l)=true ∧ bit (i::r)=false := by
-  have z := cap _ _ p
-  have u : weight i ≤ V (i::r) := by rw [sumCons]; omega
-  have q := mono.lt_iff_lt.mp (show weight i < weight (a+2) by omega)
-  obtain rfl : i=a+1 := by omega
-  refine ⟨rfl,?_,?_⟩ <;> simp only [bit,decide_eq_true_eq,decide_eq_false_iff_not,Nat.add_assoc,Nat.reduceAdd] <;> omega
+private def Fits (m j r : ℕ) (l : List ℕ) : Prop :=
+  l.Pairwise (· > ·) ∧ l.length = m + 1 ∧ total l = weight j + r ∧ ∀ a ∈ l, a ≤ j
 
-lemma agree {a i l r} (p : Desc (a::l)) (q : Desc (i::r)) (e : V (a::l)=V (i::r))
-    (b : bit (a::l)=bit (i::r)) : a=i := by
-  rcases lt_trichotomy a i with h|h|h
-  · obtain ⟨-,u,v⟩ := cross p e h
-    simp [u,v] at b
-  · exact h
-  obtain ⟨-,u,v⟩ := cross q e.symm h
-  simp [u,v] at b
+private lemma greedy {m n : ℕ} {l : List ℕ} (p : l.Pairwise (· > ·))
+    (e : l.length = m + 1) (h : total l = n) :
+    0 < n ∧ Fits m (n.greatestFib - 2) (n - n.greatestFib.fib) l := by
+  subst n
+  have h (a) (ha : a ∈ l) : a + 2 ≤ (total l).greatestFib := by
+    rw [le_greatestFib]
+    exact List.le_sum_of_mem (List.mem_map_of_mem (f := weight) ha)
+  obtain ⟨a,ha⟩ := List.exists_mem_of_ne_nil l (by intro he; simp [he] at e)
+  have := h a ha
+  refine ⟨greatestFib_pos.mp (by omega), p, e, ?_, fun b hb => by have := h b hb; omega⟩
+  unfold weight
+  rw [Nat.sub_add_cancel (by omega), Nat.add_sub_of_le (fib_greatestFib_le _)]
 
--- Three labels suffice for the last four terms. A nongreedy top
--- followed by a gap can share label 0 with two greedy choices.
-def label : List ℕ → Fin 3
-  | a::b::l => if bit (a::b::l) then if b+1=a then 2 else 0
-               else if bit (b::l) then 1 else 0
-  | _ => 0
+private lemma tails {m j r : ℕ} {s : Finset (List ℕ)}
+    (hs : ∀ l ∈ s, Fits m j r l) : (s.image List.tail).card = s.card := by
+  apply card_image_iff.mpr
+  intro l hl u hu he
+  obtain ⟨_,el,vl,_⟩ := hs l hl
+  obtain ⟨_,eu,vu,_⟩ := hs u hu
+  obtain ⟨a,l,rfl,_⟩ := List.length_eq_succ_iff.mp el
+  obtain ⟨b,u,rfl,_⟩ := List.length_eq_succ_iff.mp eu
+  change l = u at he
+  subst u
+  rw [total_cons] at vl vu
+  rw [fib_add_two_strictMono.injective (show weight a = weight b by omega)]
 
-lemma conflict {a i : ℕ} {l r : List ℕ} (p : Desc (a::l)) (q : Desc (i::r))
-    (L : l.length=3) (R : r.length=3) (e : V (a::l)=V (i::r))
-    (f : label (a::l)=label (i::r)) (lt : a<i) : False := by
-  obtain ⟨b,c,d,rfl⟩ := List.length_eq_three.mp L
-  obtain ⟨j,k,m,rfl⟩ := List.length_eq_three.mp R
-  obtain ⟨rfl,u,v⟩ := cross p e lt
-  simp only [label,u,v,if_true,Bool.false_eq_true,if_false] at f
-  have gap : b+1≠a := by intro h; rw [if_pos h] at f; split at f <;> contradiction
-  have low : V [j,k,m] < weight (j+1) := by
-    rw [if_neg gap] at f
-    by_contra! h
-    simp [bit,h] at f
-  obtain ⟨h₁,h₂⟩ := List.pairwise_cons.mp p
-  obtain ⟨h₃,h₄⟩ := List.pairwise_cons.mp h₂
-  have ab : b+1<a := by have := h₁ b (by simp); omega
-  have bc : c<b := h₃ c (by simp)
-  have cd : d<c := (List.pairwise_cons.mp h₄).1 _ (by simp)
-  have h := pair cd
-  have z := pos k
-  simp only [sumCons,show V []=0 from rfl,add_zero] at e low
-  have e₁ : b+2=a := by
-    by_contra t
-    have := pair (show b+2<a by omega)
-    have := mono.monotone (show c+1≤b+1 by omega)
-    have := fib b
-    omega
-  have e₂ : c+1=b := by
-    by_contra t
-    have := pair (show c+1<b by omega)
-    have := pair ab
-    omega
-  subst a b
-  have := fib c
-  have := fib (c+2)
-  simp only [Nat.add_assoc,Nat.reduceAdd] at *
-  rcases le_or_gt d j with s|s
-  · have := mono.monotone s; omega
-  have := mono.monotone (show j+1≤d by omega)
-  omega
+private lemma bound (m j r : ℕ) (s : Finset (List ℕ))
+    (hs : ∀ l ∈ s, Fits m j r l) : s.card ≤ m.choose r.zeckendorf.length := by
+  classical
+  induction m generalizing j r s with
+  | zero =>
+    by_cases h : s.Nonempty
+    · obtain ⟨l,hl⟩ := h
+      obtain ⟨_,e,v,b⟩ := hs l hl
+      obtain ⟨a,t,rfl,ht⟩ := List.length_eq_succ_iff.mp e
+      have hw : weight a ≤ weight j := fib_add_two_strictMono.monotone (b a (by simp))
+      rw [List.length_eq_zero_iff.mp ht, total_cons, show total [] = 0 from rfl] at v
+      have hr : r = 0 := by omega
+      rw [← tails hs, hr]
+      suffices s.image List.tail ⊆ {[]} from by simpa using card_le_card this
+      simpa only [image_subset_iff, mem_singleton] using
+        (show ∀ x ∈ s, x.tail = [] from fun x hx =>
+          List.length_eq_zero_iff.mp (by simp [(hs x hx).2.1]))
+    · simp [not_nonempty_iff_eq_empty.mp h]
+  | succ m ih =>
+    let u := s.image List.tail
+    let p (t : List ℕ) := total t = r
+    have info (t) (h : t ∈ u) :
+        (t.Pairwise (· > ·) ∧ t.length = m+1) ∧ (p t ∨ Fits m (j-2) r t) := by
+      obtain ⟨l,hl,rfl⟩ := mem_image.mp h
+      obtain ⟨q,e,v,b⟩ := hs l hl
+      obtain ⟨a,t,rfl,ht⟩ := List.length_eq_succ_iff.mp e
+      obtain ⟨h₁,h₂⟩ := List.pairwise_cons.mp q
+      refine ⟨⟨h₂, ht⟩, ?_⟩
+      have hle := b a (by simp)
+      have hc := cap q
+      rw [total_cons] at v
+      rcases hle.eq_or_lt with rfl | lt
+      · exact .inl (add_left_cancel v)
+      have hgt : j < a + 2 := by
+        by_contra! h
+        have : weight (a+2) ≤ weight j := fib_add_two_strictMono.monotone h
+        rw [total_cons] at hc
+        omega
+      obtain ⟨d,ds,rfl,_⟩ := List.length_eq_succ_iff.mp ht
+      have := h₁ d (by simp)
+      have hw : weight j = weight (j-2) + weight a := by
+        unfold weight
+        rw [Nat.sub_add_cancel (by omega), show a + 2 = j + 1 by omega, fib_add_two]
+      right
+      change Fits m (j-2) r (d :: ds)
+      exact ⟨h₂, ht, by omega, fun i hi => by have := h₁ i hi; omega⟩
+    have split : (u.filter (fun t => ¬p t)).card ≤ m.choose r.zeckendorf.length := by
+      apply ih (j-2)
+      intro t ht
+      obtain ⟨h,h'⟩ := mem_filter.mp ht
+      exact (info t h).2.resolve_left h'
+    have rest (t) (h : t ∈ u.filter p) := greedy
+      (info t (mem_filter.mp h).1).1.1 (info t (mem_filter.mp h).1).1.2
+      (show total t = r from (mem_filter.mp h).2)
+    rw [← tails hs, ← card_filter_add_card_filter_not p]
+    change (u.filter p).card + _ ≤ _
+    by_cases hr : r = 0
+    · have hempty : u.filter p = ∅ := by
+        apply eq_empty_iff_forall_notMem.mpr
+        intro t ht
+        exact (rest t ht).1.ne' hr
+      simpa [hempty,hr,u] using split
+    · have exactStep := ih _ _ _ (fun t ht => (rest t ht).2)
+      rw [zeckendorf_of_pos (pos_of_ne_zero hr), List.length_cons,
+        choose_succ_succ]
+      rw [zeckendorf_of_pos (pos_of_ne_zero hr), List.length_cons] at split
+      exact Nat.add_le_add exactStep split
 
-lemma second {a b : ℕ} {l : List ℕ} (p : Desc (a::b::l)) (h : bit (a::b::l)=true)
-    (z : bit (b::l)=false) : b+1=a := by
-  have t := (List.pairwise_cons.mp p).1 b (by simp)
-  by_contra u
-  have := pair (show b+1<a by omega)
-  simp only [bit,decide_eq_true_eq,decide_eq_false_iff_not] at h z
-  rw [sumCons] at h
-  omega
+/-- At most binom(m,k) representations with m+1 summands when the
+Zeckendorf expansion has length k+1. -/
+theorem zeckendorf_bound (m n : ℕ) (s : Finset (List ℕ))
+    (hs : ∀ l ∈ s, l.Pairwise (· > ·) ∧ l.length = m + 1 ∧ (l.map weight).sum = n) :
+    s.card ≤ m.choose (n.zeckendorf.length - 1) := by
+  by_cases h : s.Nonempty
+  · obtain ⟨l,hl⟩ := h
+    obtain ⟨a,e,v⟩ := hs l hl
+    simp only [zeckendorf_of_pos (greedy a e v).1, List.length_cons, Nat.add_sub_cancel]
+    apply bound m (n.greatestFib - 2)
+    intro u hu
+    obtain ⟨q, f, w⟩ := hs u hu
+    exact (greedy q f w).2
+  · simp [not_nonempty_iff_eq_empty.mp h]
 
-lemma four {l r : List ℕ} (p : Desc l) (q : Desc r) (L₀ : l.length=4) (R₀ : r.length=4)
-    (e : V l=V r) (f : label l=label r) : l=r := by
-  obtain ⟨a,l,rfl,L⟩ := List.length_eq_succ_iff.mp L₀
-  obtain ⟨i,r,rfl,R⟩ := List.length_eq_succ_iff.mp R₀
-  have ha : i=a := le_antisymm (le_of_not_gt (conflict p q L R e f))
-    (le_of_not_gt (conflict q p R L e.symm f.symm))
-  subst i
-  obtain ⟨b,c,d,rfl⟩ := List.length_eq_three.mp L
-  obtain ⟨j,k,m,rfl⟩ := List.length_eq_three.mp R
-  have p' := (List.pairwise_cons.mp p).2
-  have q' := (List.pairwise_cons.mp q).2
-  have g : bit [a,b,c,d]=bit [a,j,k,m] := by simp only [bit,e]
-  rw [sumCons a,sumCons a,add_right_inj] at e
-  have bj : b=j := by
-    simp only [label,g] at f
-    cases u : bit [a,j,k,m] with
-    | false =>
-      rw [u] at f
-      apply agree p' q' e
-      cases x : bit [b,c,d] <;> cases y : bit [j,k,m] <;> simp [x,y] at f ⊢
-    | true =>
-      rw [u] at f
-      have t := second p (g.trans u)
-      have v := second q u
-      by_cases h : b+1=a
-      · by_cases s : j+1=a
-        · omega
-        simp [h,s] at f
-      have s : j+1≠a := by intro s; simp [h,s] at f
-      apply agree p' q' e
-      exact (Bool.of_not_eq_false (mt t h)).trans (Bool.of_not_eq_false (mt v s)).symm
-  subst j
-  have h := pair ((List.pairwise_cons.mp (List.pairwise_cons.mp p').2).1 d (by simp))
-  have t := pair ((List.pairwise_cons.mp (List.pairwise_cons.mp q').2).1 m (by simp))
-  simp only [sumCons,show V []=0 from rfl,add_zero] at e
-  have ck : c=k := by
-    by_contra ne
-    rcases lt_or_gt_of_ne ne with s|s
-    · have := mono.monotone (show c+1≤k from s); have := pos m; omega
-    have := mono.monotone (show k+1≤c from s); have := pos d; omega
-  subst k
-  rw [mono.injective (show weight d=weight m by omega)]
+end FibBlocks
 
 theorem OMA.solution : type_of% @OMA.S_oeis_a359558.main := by
-  intro n s h
-  let key (l : List ℕ) := (bit l,label l.tail)
-  have inj : Set.InjOn key s := by
-    intro l hl r hr e
-    obtain ⟨p,L₀,t⟩ := h l hl
-    obtain ⟨q,R₀,u⟩ := h r hr
-    obtain ⟨a,l,rfl,L⟩ := List.length_eq_succ_iff.mp L₀
-    obtain ⟨i,r,rfl,R⟩ := List.length_eq_succ_iff.mp R₀
-    have g : V (a::l)=V (i::r) := t.trans u.symm
-    obtain rfl := agree p q g (congrArg Prod.fst e)
-    rw [sumCons,sumCons,add_right_inj] at g
-    exact congrArg _ (four (List.pairwise_cons.mp p).2 (List.pairwise_cons.mp q).2 L R g
-      (congrArg Prod.snd e))
-  simpa using (card_le_card_of_injOn (t:=univ) key (fun x _ => mem_univ _) inj)
+  intro n s hs
+  apply (FibBlocks.zeckendorf_bound 4 n s hs).trans
+  generalize n.zeckendorf.length - 1 = k
+  match k with
+  | 0 | 1 | 2 | 3 | 4 => decide
+  | k + 5 => rw [choose_eq_zero_of_lt (by omega)]; decide
